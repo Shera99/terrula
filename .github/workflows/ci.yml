@@ -1,0 +1,56 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch: # also builds the release archives and runs the Windows one
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
+      - run: cargo test --locked
+      - if: matrix.os == 'ubuntu-latest'
+        run: cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings
+
+  archives:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: scripts/build-release.sh
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-archive:
+    needs: archives
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: dist
+          path: dist
+      - name: Run the shipped terrula.exe
+        shell: pwsh
+        run: scripts/check-windows.ps1 -Archive (Get-ChildItem dist/*windows*.zip)
+      - name: Same tests, same toolchain as the shipped file
+        run: rustup toolchain install stable-x86_64-pc-windows-gnu --profile minimal --force-non-host && cargo +stable-x86_64-pc-windows-gnu test --locked

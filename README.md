@@ -30,6 +30,8 @@ We have not benchmarked speed against QGIS.
 cargo install --path .
 ```
 
+On a Mac, `scripts/build-release.sh` builds the macOS, Linux and Windows archives into `dist/`.
+
 ## Use
 
 ```bash
