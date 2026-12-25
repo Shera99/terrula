@@ -1,0 +1,37 @@
+[package]
+name = "terrula"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "A small GIS engine built for AI agents: one binary, one-line pipelines, short answers."
+license = "MIT"
+readme = "README.md"
+keywords = ["gis", "geojson", "mcp", "ai-agents", "maps"]
+categories = ["science::geo", "command-line-utilities"]
+
+[dependencies]
+csv = "1.4.0"
+dbase = "0.8.0"
+geo = { version = "0.34.0", default-features = false }
+geojson = { version = "1.0.0", default-features = false, features = ["geo-types"] }
+proj4rs = { version = "0.3.1", default-features = false }
+proj4wkt = "0.2.0"
+rstar = "0.14.0"
+serde_json = { version = "1.0.157", features = ["preserve_order"] }
+shapefile = { version = "0.9.0", features = ["geo-types"] }
+tiny-skia = { version = "0.12.0", default-features = false, features = ["std", "png-format"] }
+
+[profile.release]
+opt-level = "s"
+lto = "fat"
+codegen-units = 1
+strip = true
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }
+cast_possible_truncation = "allow"
+cast_precision_loss = "allow"
+cast_sign_loss = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"

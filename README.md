@@ -1,0 +1,84 @@
+# Terrula
+
+**A 1.9 MB GIS engine for AI agents.** One binary, one-line pipelines, short answers.
+
+![Population density by country, drawn by Terrula](assets/density.png)
+
+```bash
+terrula run 'countries.geojson | set density = POP_EST / $area | render density.png color=density'
+```
+
+Agents usually do map work by driving a desktop GIS, or by reading GeoJSON into their context.
+Terrula does the everyday part of that work from the command line or over MCP.
+
+| | Size |
+|---|---:|
+| QGIS installer (macOS) | 1,814 MB |
+| **Terrula binary (macOS, Apple silicon)** | **1.9 MB** |
+
+| What the agent reads | Bytes |
+|---|---:|
+| World countries as GeoJSON | 838,726 |
+| **`terrula info` for the same file** | **2,379** |
+
+This is not a QGIS replacement: no rasters, no interactive maps, no plugins.
+We have not benchmarked speed against QGIS.
+
+## Install
+
+```bash
+cargo install --path .
+```
+
+## Use
+
+```bash
+# What is in this file?
+terrula info cities.geojson
+
+# Cities within 25 km of a river, with their country, as a map and a file
+terrula run 'cities.geojson | near rivers.geojson 25km | join countries.geojson NAME,CONTINENT | render near.png base=countries.geojson color=CONTINENT | save near.geojson'
+
+# Two statements: name a result, then use it
+terrula run 'big = cities.geojson | filter pop_max > 5e6 | buffer 300km
+countries.geojson | intersects big | dissolve by CONTINENT sum POP_EST | show'
+```
+
+As an MCP server, limited to one folder:
+
+```bash
+claude mcp add terrula -- terrula mcp /path/to/maps
+```
+
+It exposes two tools, `gis_info` and `gis_run`.
+
+## Operations
+
+| Goal | Steps |
+|---|---|
+| Rows | `filter` `sort` `limit` `assert` |
+| Fields | `set` `select` `drop` `show` `info` |
+| Shapes | `buffer 50km` `simplify 500m` `centroid` `dissolve by f sum a,b` |
+| Two layers | `clip` `erase` `within` `intersects` `outside` `near f 10km` `join` `count` |
+| Output | `save out.geojson` `save out.csv` `render map.png` |
+
+Reads GeoJSON, CSV with lon/lat columns and Shapefile. `terrula help` prints the full syntax.
+
+## Built to be hard to misuse
+
+- **One coordinate system.** Every file becomes WGS84 on load, so layers cannot be mixed up. Metres that pretend to be degrees are rejected.
+- **Real units.** Areas, lengths and buffers are computed on the ellipsoid. `buffer 50` is an error; `buffer 50km` is not.
+- **Errors that help.** ``unknown field `pop_est`; did you mean POP_EST?``
+- **Safe files.** An input is never overwritten, and the MCP server cannot leave its folder.
+
+## Limits
+
+- Files up to 512 MB, held in memory.
+- EPSG 4326, 3857 and UTM are built in; other systems need a `+proj` string.
+- Overlays use straight edges in lon/lat, like most GIS defaults.
+- `simplify` treats each shape alone, so shared borders can separate.
+- Shapes around a pole are not buffered; you get a warning.
+
+## License
+
+MIT. The map above uses public-domain [Natural Earth](https://www.naturalearthdata.com/) data.
