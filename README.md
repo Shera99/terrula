@@ -2,7 +2,7 @@
 
 **A 2 MB GIS engine for AI agents.** One binary, one-line pipelines, short answers.
 
-![Population density by country, drawn by Terrula](assets/density.png)
+![Two one-line commands in a terminal: Terrula corrects a misspelled field and draws population density by country, then draws the land more than 500 km from every city in a file](assets/demo.gif)
 
 ```bash
 terrula run 'countries.geojson | set density = POP_EST / $area | render density.png color=density'
@@ -118,4 +118,4 @@ Reads GeoJSON, CSV with lon/lat columns and Shapefile. `terrula help` prints the
 
 ## License
 
-MIT. The map above uses public-domain [Natural Earth](https://www.naturalearthdata.com/) data.
+MIT. The maps above use public-domain [Natural Earth](https://www.naturalearthdata.com/) data.
