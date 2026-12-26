@@ -93,6 +93,19 @@ Then move the program to a folder on your `PATH`. Checksums are in `SHA256SUMS` 
 The files are not signed by Apple or Microsoft. On a Mac the `curl` command above works as is; a
 copy downloaded in a browser is blocked until you run `xattr -d com.apple.quarantine terrula`.
 
+### In Claude Desktop
+
+1. Download [`terrula-0.1.0.mcpb`](https://github.com/Shera99/terrula/releases/download/v0.1.0/terrula-0.1.0.mcpb)
+   and open it. One file covers macOS, Windows and Linux.
+2. In Settings, Extensions, Terrula, choose the folder with your maps and switch Terrula on. It
+   sees nothing outside that folder.
+3. Ask in a new chat: "How many cities in cities.geojson are within 25 km of a river in
+   rivers.geojson?"
+
+The file is not signed, so the app may warn you. Tried in Claude Desktop on a Mac.
+
+### From source
+
 With Rust installed you can build it yourself:
 
 ```bash
