@@ -28,7 +28,7 @@ Check 'version' ($LASTEXITCODE -eq 0 -and $out -like 'terrula *') $out
 $out = & $exe info 'города.csv' 2>&1
 Check 'info on a non-ASCII path' ($LASTEXITCODE -eq 0 -and "$out" -like '*2 features (2 Point)*Бишкек*') $out
 
-# A 50 km circle is 7854 square kilometres; the 64-sided outline is a little smaller.
+# A 50 km circle is 7854 square kilometres; the 128-sided outline is a little smaller.
 $pipe = 'города.csv | buffer 50km | assert $area > 7820 and $area < 7860 | save zone.geojson | render map.png color=name width=400'
 $out = & $exe run $pipe 2>&1
 Check 'buffer, save and render' ($LASTEXITCODE -eq 0 -and "$out" -like '*assert ok*saved zone.geojson*rendered map.png*') $out

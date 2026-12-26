@@ -60,11 +60,44 @@ one run per task, so a rough picture. [Questions, answers and limits](bench/2026
 
 ## Install
 
+Download one file. There is nothing else to set up.
+
+| System | File |
+|---|---|
+| macOS, Apple silicon | `terrula-0.1.0-aarch64-apple-darwin.tar.gz` |
+| macOS, Intel | `terrula-0.1.0-x86_64-apple-darwin.tar.gz` |
+| Linux, x86-64 | `terrula-0.1.0-x86_64-unknown-linux-musl.tar.gz` |
+| Linux, ARM64 | `terrula-0.1.0-aarch64-unknown-linux-musl.tar.gz` |
+| Windows, x86-64 | `terrula-0.1.0-x86_64-pc-windows-gnu.zip` |
+
+macOS and Linux, with the name for your system:
+
 ```bash
-cargo install --path .
+NAME=terrula-0.1.0-aarch64-apple-darwin
+curl -fsSL https://github.com/Shera99/terrula/releases/download/v0.1.0/$NAME.tar.gz | tar -xz
+./$NAME/terrula --version
 ```
 
-On a Mac, `scripts/build-release.sh` builds the macOS, Linux and Windows archives into `dist/`.
+Windows, in PowerShell:
+
+```powershell
+$name = "terrula-0.1.0-x86_64-pc-windows-gnu"
+Invoke-WebRequest "https://github.com/Shera99/terrula/releases/download/v0.1.0/$name.zip" -OutFile "$name.zip"
+Expand-Archive "$name.zip" .
+& ".\$name\terrula.exe" --version
+```
+
+Then move the program to a folder on your `PATH`. Checksums are in `SHA256SUMS` on the
+[release page](https://github.com/Shera99/terrula/releases).
+
+The files are not signed by Apple or Microsoft. On a Mac the `curl` command above works as is; a
+copy downloaded in a browser is blocked until you run `xattr -d com.apple.quarantine terrula`.
+
+With Rust installed you can build it yourself:
+
+```bash
+cargo install --git https://github.com/Shera99/terrula
+```
 
 ## Use
 
@@ -86,7 +119,8 @@ As an MCP server, limited to one folder:
 claude mcp add terrula -- terrula mcp /path/to/maps
 ```
 
-It exposes two tools, `gis_info` and `gis_run`.
+It exposes two tools, `gis_info` and `gis_run`. For agents that work in a shell, copy
+[`skills/terrula`](skills/terrula) to `~/.claude/skills/` instead.
 
 ## Operations
 
