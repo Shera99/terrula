@@ -8,18 +8,13 @@
 terrula run 'countries.geojson | set density = POP_EST / $area | render density.png color=density'
 ```
 
-Agents usually do map work by driving a desktop GIS, or by reading GeoJSON into their context.
-Terrula does the everyday part of that work from the command line or over MCP.
+Buffers, overlays, spatial joins, areas and map images from the command line or over MCP. It runs
+on its own: no Python and no libraries.
 
 | | Size |
 |---|---:|
 | QGIS installer (macOS) | 1,814 MB |
 | **Terrula binary (macOS, Apple silicon)** | **2.0 MB** |
-
-| What the agent reads | Bytes |
-|---|---:|
-| World countries as GeoJSON | 838,726 |
-| **`terrula info` for the same file** | **2,379** |
 
 This is not a QGIS replacement: no rasters, no interactive maps, no plugins.
 We have not benchmarked speed against QGIS.
@@ -46,6 +41,22 @@ lie 10 km from the country, measured on the ellipsoid.
 QGIS can match this too if you split wide countries and pick a projection for each piece;
 Terrula does that by itself. Antarctica is left out: shapes around a pole are reported and
 not buffered. `scripts/compare-qgis.py` repeats the whole comparison in about a minute.
+
+## Measured with an agent
+
+Eight map questions, answered by Claude Sonnet 5.6 with Terrula alone and with GeoPandas alone:
+
+| | Terrula | GeoPandas |
+|---|---:|---:|
+| Correct answers | 8 of 8 | 8 of 8 |
+| Tokens the model wrote | **7,570** | 10,936 |
+| Tokens processed in total | 1,973,594 | **1,731,441** |
+| Time | **79 s** | 190 s |
+
+The model writes about a third less, but the total does not go down: it made 17 calls instead of
+14, and each call reads the whole conversation again. Of the 111 seconds saved, 95 come from one
+task. With both tools installed there was no gain: the agent went to Python every time. This is
+one run per task, so a rough picture. [Questions, answers and limits](bench/2026-12-26-agent.md).
 
 ## Install
 
@@ -103,6 +114,7 @@ Reads GeoJSON, CSV with lon/lat columns and Shapefile. `terrula help` prints the
 - Overlays use straight edges in lon/lat, like most GIS defaults.
 - `simplify` treats each shape alone, so shared borders can separate.
 - Shapes around a pole are not buffered; you get a warning.
+- A circle around a point has 128 sides, so its area is 0.04% below a true circle.
 
 ## License
 

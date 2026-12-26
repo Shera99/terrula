@@ -108,6 +108,16 @@ fn buffers_are_metric_at_any_latitude() {
 }
 
 #[test]
+fn circles_lose_almost_no_area() {
+    let d = Dir::new();
+    d.put("p.csv", "lon,lat\n10,45\n");
+    // A circle on a curved surface: pi r^2 (1 - K r^2 / 12), K = 1 / (6381 km)^2 at 45 degrees.
+    let r = 500.0_f64;
+    let want = std::f64::consts::PI * r * r * (1.0 - (r / 6381.0).powi(2) / 12.0);
+    close(d.number("p.csv | buffer 500km", "$area"), want, 0.0005);
+}
+
+#[test]
 fn buffer_across_the_antimeridian_stays_whole_and_warns() {
     let d = Dir::new();
     d.put("p.csv", "lon,lat\n179.9,0\n");
@@ -226,7 +236,9 @@ fn a_country_split_at_the_antimeridian_is_offset_as_one() {
         .put("whole.geojson", &collection(&[whole]));
     for step in ["buffer 10km", "buffer -10km"] {
         let area = |f: &str| d.number(&format!("{f}.geojson | {step}"), "$area");
-        close(area("split"), area("whole"), 1e-6);
+        // The ring starts elsewhere, so the pieces differ: the offset may move by 0.1% of
+        // 10 km, which is 1e-5 of this area. A seam left in would cost 7e-3.
+        close(area("split"), area("whole"), 1e-5);
     }
 }
 

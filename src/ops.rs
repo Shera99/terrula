@@ -130,10 +130,14 @@ fn project(plane: &LocalPlane, coords: &[Coord<f64>]) -> LineString<f64> {
     LineString::new(out)
 }
 
+/// Sides of a full circle. A polygon drawn inside a circle loses (2 pi / sides)^2 / 6 of its
+/// area: 0.04% here, 0.16% with the 64 sides that many tools use.
+const CIRCLE_SIDES: u32 = 128;
+
 fn circle(plane: &LocalPlane, meters: f64) -> Polygon<f64> {
-    let ring = (0..64)
+    let ring = (0..CIRCLE_SIDES)
         .map(|i| {
-            let a = std::f64::consts::TAU * f64::from(i) / 64.0;
+            let a = std::f64::consts::TAU * f64::from(i) / f64::from(CIRCLE_SIDES);
             plane.inverse(Coord {
                 x: meters * a.cos(),
                 y: meters * a.sin(),
