@@ -6,5 +6,6 @@ pub mod mcp;
 pub mod model;
 pub mod ops;
 pub mod pipeline;
+mod planar;
 pub mod render;
 pub mod report;

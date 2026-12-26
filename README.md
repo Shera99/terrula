@@ -1,6 +1,6 @@
 # Terrula
 
-**A 1.9 MB GIS engine for AI agents.** One binary, one-line pipelines, short answers.
+**A 2 MB GIS engine for AI agents.** One binary, one-line pipelines, short answers.
 
 ![Population density by country, drawn by Terrula](assets/density.png)
 
@@ -14,7 +14,7 @@ Terrula does the everyday part of that work from the command line or over MCP.
 | | Size |
 |---|---:|
 | QGIS installer (macOS) | 1,814 MB |
-| **Terrula binary (macOS, Apple silicon)** | **1.9 MB** |
+| **Terrula binary (macOS, Apple silicon)** | **2.0 MB** |
 
 | What the agent reads | Bytes |
 |---|---:|
@@ -23,6 +23,29 @@ Terrula does the everyday part of that work from the command line or over MCP.
 
 This is not a QGIS replacement: no rasters, no interactive maps, no plugins.
 We have not benchmarked speed against QGIS.
+
+## Checked against QGIS
+
+Same maps, both programs (QGIS 4.4.1, Natural Earth: 242 countries, 243 cities, 13 rivers):
+
+| | Largest difference |
+|---|---:|
+| Areas and lengths | under 0.000001% |
+| Clip and erase, area of each result | 0.0002% |
+| Dissolve, area of each result | 0.000005% |
+
+Buffers are checked against geometry instead: every point on the edge of a 10 km buffer should
+lie 10 km from the country, measured on the ellipsoid.
+
+| Countries, 10 km buffer | Typical error | Worst error |
+|---|---:|---:|
+| **Terrula** | **0.001%** | **0.2%** |
+| QGIS, one local projection per country | 0.004% | 31% |
+| QGIS, layer in Web Mercator | 7% | 91% |
+
+QGIS can match this too if you split wide countries and pick a projection for each piece;
+Terrula does that by itself. Antarctica is left out: shapes around a pole are reported and
+not buffered. `scripts/compare-qgis.py` repeats the whole comparison in about a minute.
 
 ## Install
 

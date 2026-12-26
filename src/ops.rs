@@ -4,10 +4,12 @@
 use std::collections::HashMap;
 
 use geo::buffer::{BufferStyle, LineCap, LineJoin};
+use geo::orient::Direction;
 use geo::{
-    Bearing, BooleanOps, Buffer, Coord, Destination, Distance, Euclidean, Geodesic, GeodesicArea,
-    Geometry, Intersects, Length, LineString, MapCoords, MultiLineString, MultiPoint, MultiPolygon,
-    Point, Polygon, Relate, Simplify, unary_union,
+    Bearing, BooleanOps, Buffer, Coord, CoordsIter, Destination, Distance, Euclidean, Geodesic,
+    GeodesicArea, Geometry, Haversine, InteriorPoint, Intersects, Length, LineString, MapCoords,
+    MultiLineString, MultiPoint, MultiPolygon, Orient, Point, Polygon, Relate, Simplify, Translate,
+    unary_union,
 };
 use rstar::primitives::{GeomWithData, Rectangle};
 use rstar::{AABB, RTree};
@@ -18,6 +20,7 @@ use crate::model::{
     Feature, Layer, Props, Res, anchor, as_lines, as_points, as_polygons, from_lines,
     from_polygons, normalize,
 };
+use crate::planar;
 
 const METERS_PER_DEGREE: f64 = 111_320.0;
 
@@ -83,35 +86,46 @@ impl LocalPlane {
     }
 }
 
-/// Projects a ring or line. Long edges are split so that a border drawn along a parallel
-/// stays there; points that fall together (edges along a pole) are dropped, because
-/// thousands of zero-length segments make the offset quadratic.
-fn project(plane: &LocalPlane, line: &LineString<f64>) -> LineString<f64> {
-    const STEP: f64 = 0.5;
+/// A plane around its centre stretches sideways by r²/6R², which is 0.1% at this radius.
+const PLANE_RADIUS_M: f64 = 500_000.0;
+const EARTH_RADIUS_M: f64 = 6_371_009.0;
+
+/// Splits long edges so that a border drawn along a parallel stays there. A straight lon/lat
+/// edge bends by up to `step² R / 16` metres; the step keeps that below 0.05% of the offset.
+fn densify(line: &LineString<f64>, meters: f64) -> Vec<Coord<f64>> {
+    let step = (0.008 * meters.abs() / EARTH_RADIUS_M)
+        .sqrt()
+        .to_degrees()
+        .clamp(0.002, 0.5);
+    let mut out = Vec::with_capacity(line.0.len());
+    for w in line.0.windows(2) {
+        let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
+        let n = (dx.abs().max(dy.abs()) / step).ceil().max(1.0) as usize;
+        for i in 0..n {
+            let t = i as f64 / n as f64;
+            out.push(Coord {
+                x: w[0].x + dx * t,
+                y: w[0].y + dy * t,
+            });
+        }
+    }
+    out.extend(line.0.last());
+    out
+}
+
+/// Points that fall together (edges along a pole) are dropped, because thousands of
+/// zero-length segments make the offset quadratic.
+fn project(plane: &LocalPlane, coords: &[Coord<f64>]) -> LineString<f64> {
     const SAME_POINT_M: f64 = 0.01;
-    let mut out: Vec<Coord<f64>> = Vec::with_capacity(line.0.len());
-    let mut push = |c: Coord<f64>| {
-        let p = plane.forward(c);
+    let mut out: Vec<Coord<f64>> = Vec::with_capacity(coords.len());
+    for c in coords {
+        let p = plane.forward(*c);
         if out
             .last()
             .is_none_or(|q| (p.x - q.x).hypot(p.y - q.y) > SAME_POINT_M)
         {
             out.push(p);
         }
-    };
-    for w in line.0.windows(2) {
-        let (dx, dy) = (w[1].x - w[0].x, w[1].y - w[0].y);
-        let n = (dx.abs().max(dy.abs()) / STEP).ceil().max(1.0) as usize;
-        for i in 0..n {
-            let t = i as f64 / n as f64;
-            push(Coord {
-                x: w[0].x + dx * t,
-                y: w[0].y + dy * t,
-            });
-        }
-    }
-    if let Some(c) = line.0.last() {
-        push(*c);
     }
     LineString::new(out)
 }
@@ -132,75 +146,181 @@ fn circle(plane: &LocalPlane, meters: f64) -> Polygon<f64> {
 /// A shape around a pole has no simple lon/lat outline, so it is not attempted.
 struct AroundPole;
 
-fn buffer_one(g: &Geometry<f64>, meters: f64) -> Result<Option<Geometry<f64>>, AroundPole> {
-    let poles = [Point::new(0.0, 90.0), Point::new(0.0, -90.0)];
-    if let Some(points) = as_points(g) {
-        if meters <= 0.0 {
-            return Ok(None);
-        }
-        let mut circles = Vec::with_capacity(points.len());
-        for center in points {
-            if poles
-                .iter()
-                .any(|p| Geodesic.distance(center, *p) <= meters)
-            {
-                return Err(AroundPole);
-            }
-            circles.push(circle(&LocalPlane { center }, meters));
-        }
-        let merged = match circles.len() {
-            1 => MultiPolygon::new(circles),
-            _ => unary_union(&circles),
-        };
-        return Ok(from_polygons(merged).map(normalize));
+const POLES: [Coord<f64>; 2] = [Coord { x: 0.0, y: 90.0 }, Coord { x: 0.0, y: -90.0 }];
+
+/// Offsets a shape inside one plane. `reach` says how far the shape is from a point.
+fn offset<G>(
+    plane: &LocalPlane,
+    flat: &G,
+    meters: f64,
+    reach: impl Fn(&G, Point<f64>) -> f64,
+) -> Result<MultiPolygon<f64>, AroundPole>
+where
+    G: Simplify<f64> + Buffer<Scalar = f64>,
+{
+    // The pole is checked first: a slit running to it would stall the offset itself.
+    if POLES
+        .iter()
+        .any(|p| reach(flat, Point::from(plane.forward(*p))) <= meters.max(0.0))
+    {
+        return Err(AroundPole);
     }
-    let Some(center) = anchor(g) else {
-        return Ok(None);
-    };
-    let plane = LocalPlane { center };
     let style = BufferStyle::new(meters)
         .line_join(LineJoin::Round(0.1))
         .line_cap(LineCap::Round(0.1));
     // Detail far below the offset does not show in the result but costs a lot of time.
-    let detail = meters.abs() * 0.001;
-    let reaches_pole = |gap: &dyn Fn(Point<f64>) -> f64| {
-        poles
+    let shape = flat.simplify(meters.abs() * 0.001).buffer_with_style(style);
+    let shape = shape.map_coords(|c| plane.inverse(c));
+    // An outline that goes round a pole without covering it has to jump across the whole map.
+    let jumps = shape
+        .iter()
+        .flat_map(|p| p.exterior().lines())
+        .any(|l| l.dx().abs() > 180.0);
+    if jumps { Err(AroundPole) } else { Ok(shape) }
+}
+
+fn offset_polygons(
+    center: Point<f64>,
+    shape: &MultiPolygon<f64>,
+    meters: f64,
+) -> Result<MultiPolygon<f64>, AroundPole> {
+    let plane = LocalPlane { center };
+    let ring = |r: &LineString<f64>| project(&plane, &densify(r, meters));
+    let flat: MultiPolygon<f64> = shape
+        .iter()
+        .map(|p| Polygon::new(ring(p.exterior()), p.interiors().iter().map(ring).collect()))
+        .collect();
+    offset(&plane, &flat, meters, |g, p| Euclidean.distance(&p, g))
+}
+
+/// The strip within `meters` of a line of any length: cut into pieces short enough for one
+/// plane each, which overlap at their round ends.
+fn strip(line: &LineString<f64>, meters: f64) -> Result<Vec<Polygon<f64>>, AroundPole> {
+    let coords = densify(line, meters);
+    let mut out = Vec::new();
+    let mut start = 0;
+    while start + 1 < coords.len() {
+        let center = Point::from(coords[start]);
+        let end = coords[start + 1..]
             .iter()
-            .any(|p| gap(Point::from(plane.forward(p.0))) <= meters.max(0.0))
-    };
-    // The pole is checked first: a slit running to it would stall the offset itself.
-    let flat = if let Some(p) = as_polygons(g) {
-        let p: MultiPolygon<f64> = p
-            .iter()
-            .map(|p| {
-                Polygon::new(
-                    project(&plane, p.exterior()),
-                    p.interiors().iter().map(|r| project(&plane, r)).collect(),
-                )
-            })
-            .collect();
-        if reaches_pole(&|pole| Euclidean.distance(&pole, &p)) {
-            return Err(AroundPole);
-        }
-        p.simplify(detail).buffer_with_style(style)
-    } else if let Some(l) = as_lines(g) {
-        let l = MultiLineString::new(l.iter().map(|l| project(&plane, l)).collect());
-        if reaches_pole(&|pole| Euclidean.distance(&pole, &l)) {
-            return Err(AroundPole);
-        }
-        l.simplify(detail).buffer_with_style(style)
+            .position(|c| Haversine.distance(center, Point::from(*c)) > PLANE_RADIUS_M)
+            // At least one edge, so that the loop always advances.
+            .map_or(coords.len() - 1, |i| start + i.max(1));
+        let plane = LocalPlane { center };
+        let flat = project(&plane, &coords[start..=end]);
+        out.extend(offset(&plane, &flat, meters, |g, p| {
+            Euclidean.distance(&p, g)
+        })?);
+        start = end;
+    }
+    Ok(out)
+}
+
+fn fits_one_plane(center: Point<f64>, g: &impl CoordsIter<Scalar = f64>) -> bool {
+    g.coords_iter()
+        .all(|c| Haversine.distance(center, Point::from(c)) <= PLANE_RADIUS_M)
+}
+
+/// Joins pieces computed in different planes.
+fn join_pieces(pieces: &[Polygon<f64>]) -> MultiPolygon<f64> {
+    let pieces: Vec<_> = pieces
+        .iter()
+        .map(|p| p.orient(Direction::Default))
+        .collect();
+    unary_union(&pieces)
+}
+
+/// Moves parts drawn on the other side of the antimeridian next to the rest of the shape,
+/// so that a country split at 180 degrees is one piece again.
+fn gather(shape: MultiPolygon<f64>, center: Point<f64>) -> MultiPolygon<f64> {
+    let mut moved = false;
+    let parts: Vec<_> = shape
+        .into_iter()
+        .map(|p| {
+            let turns = p
+                .interior_point()
+                .map_or(0.0, |c| ((center.x() - c.x()) / 360.0).round());
+            moved |= turns != 0.0;
+            p.translate(turns * 360.0, 0.0)
+        })
+        .collect();
+    if moved {
+        join_pieces(&parts)
     } else {
+        MultiPolygon::new(parts)
+    }
+}
+
+fn buffer_polygons(
+    shape: MultiPolygon<f64>,
+    center: Point<f64>,
+    meters: f64,
+) -> Result<MultiPolygon<f64>, AroundPole> {
+    if fits_one_plane(center, &shape) {
+        return offset_polygons(center, &shape, meters);
+    }
+    let mut pieces = Vec::new();
+    for part in gather(shape, center) {
+        let Some(center) = part.interior_point() else {
+            continue;
+        };
+        if fits_one_plane(center, &part) {
+            pieces.extend(offset_polygons(center, &part.into(), meters)?);
+            continue;
+        }
+        // Too wide for any plane: move only the outline and add it to, or cut it from, the part.
+        let mut edge = strip(part.exterior(), meters.abs())?;
+        for hole in part.interiors() {
+            edge.extend(strip(hole, meters.abs())?);
+        }
+        if meters > 0.0 {
+            pieces.push(part);
+            pieces.extend(edge);
+        } else {
+            pieces.extend(part.difference(&join_pieces(&edge)));
+        }
+    }
+    Ok(join_pieces(&pieces))
+}
+
+fn buffer_one(g: &Geometry<f64>, meters: f64) -> Result<Option<Geometry<f64>>, AroundPole> {
+    if let Some(p) = as_polygons(g) {
+        let Some(center) = anchor(g) else {
+            return Ok(None);
+        };
+        return Ok(from_polygons(buffer_polygons(p, center, meters)?).map(normalize));
+    }
+    if meters <= 0.0 {
         return Ok(None);
+    }
+    let mut pieces = Vec::new();
+    if let Some(points) = as_points(g) {
+        for center in points {
+            if POLES
+                .iter()
+                .any(|p| Geodesic.distance(center, Point::from(*p)) <= meters)
+            {
+                return Err(AroundPole);
+            }
+            pieces.push(circle(&LocalPlane { center }, meters));
+        }
+    } else if let Some(lines) = as_lines(g) {
+        for l in &lines {
+            pieces.extend(strip(l, meters)?);
+        }
+    }
+    let merged = match pieces.len() {
+        1 => MultiPolygon::new(pieces),
+        _ => join_pieces(&pieces),
     };
-    Ok(from_polygons(flat.map_coords(|c| plane.inverse(c))).map(normalize))
+    Ok(from_polygons(merged).map(normalize))
 }
 
 pub fn buffer(layer: &mut Layer, meters: f64, warnings: &mut Vec<String>) {
-    let (mut far, mut polar) = (0, 0);
+    let mut polar = 0;
     for f in &mut layer.features {
         let Some(g) = f.geom.take() else { continue };
         f.geom = if let Ok(b) = buffer_one(&g, meters) {
-            far += usize::from(as_points(&g).is_none() && radius_km(&g) > 1000.0);
             b
         } else {
             polar += 1;
@@ -212,29 +332,12 @@ pub fn buffer(layer: &mut Layer, meters: f64, warnings: &mut Vec<String>) {
             "buffer: {polar} feature(s) surround a pole and were left unchanged"
         ));
     }
-    if far > 0 {
-        warnings.push(format!(
-            "buffer: {far} feature(s) reach over 1000 km from their centre; the offset there is approximate"
-        ));
-    }
     if layer
         .bbox()
         .is_some_and(|b| b.max().x > 180.0 || b.min().x < -180.0)
     {
         warnings.push("buffer: result crosses the antimeridian; longitudes run past 180".into());
     }
-}
-
-fn radius_km(g: &Geometry<f64>) -> f64 {
-    use geo::{BoundingRect, CoordsIter};
-    let (Some(c), Some(r)) = (anchor(g), g.bounding_rect()) else {
-        return 0.0;
-    };
-    r.to_polygon()
-        .exterior_coords_iter()
-        .map(|p| Geodesic.distance(c, Point::from(p)))
-        .fold(0.0, f64::max)
-        / 1e3
 }
 
 pub fn simplify(layer: &mut Layer, meters: f64) {
@@ -301,7 +404,7 @@ fn merge<'a>(geoms: impl Iterator<Item = &'a Geometry<f64>>) -> Option<Geometry<
         }
     }
     if !polys.is_empty() {
-        from_polygons(unary_union(&polys)).map(normalize)
+        from_polygons(planar::union(&polys)).map(normalize)
     } else if !lines.is_empty() {
         from_lines(MultiLineString::new(lines))
     } else if !points.is_empty() {
@@ -363,7 +466,7 @@ impl<'a> Index<'a> {
             .collect();
         match polys.len() {
             1 => polys.into_iter().next().expect("one polygon"),
-            _ => unary_union(&polys),
+            _ => planar::union(&polys),
         }
     }
 }
@@ -402,9 +505,9 @@ pub fn overlay(layer: Layer, mask: &Layer, keep_inside: bool) -> Layer {
         }
         if let Some(p) = as_polygons(g) {
             let r = if keep_inside {
-                p.intersection(&m)
+                planar::intersection(&p, &m)
             } else {
-                p.difference(&m)
+                planar::difference(&p, &m)
             };
             from_polygons(r).map(normalize)
         } else if let Some(l) = as_lines(g) {

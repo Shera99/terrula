@@ -891,6 +891,7 @@ dependencies = [
  "dbase",
  "geo",
  "geojson",
+ "i_overlay",
  "proj4rs",
  "proj4wkt",
  "rstar 0.14.0",

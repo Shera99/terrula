@@ -14,6 +14,7 @@ csv = "1.4.0"
 dbase = "0.8.0"
 geo = { version = "0.34.0", default-features = false }
 geojson = { version = "1.0.0", default-features = false, features = ["geo-types"] }
+i_overlay = { version = "9.5.0", default-features = false }
 proj4rs = { version = "0.3.1", default-features = false }
 proj4wkt = "0.2.0"
 rstar = "0.14.0"

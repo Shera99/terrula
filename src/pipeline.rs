@@ -320,9 +320,13 @@ impl Session {
                     return Err("use `near other.geojson 10km`".into());
                 };
                 let mut zone = self.source(name, crs)?;
-                ops::buffer(&mut zone, ops::parse_distance(distance)?, &mut Vec::new());
+                let mut notes = Vec::new();
+                ops::buffer(&mut zone, ops::parse_distance(distance)?, &mut notes);
                 layer = ops::select_by_location(layer, &zone, Where::Intersects);
                 self.step(op, before, &layer);
+                for n in notes {
+                    let _ = writeln!(self.out, "warning: {n}");
+                }
             }
             "join" => {
                 let (name, fields) = args

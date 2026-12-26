@@ -134,6 +134,100 @@ fn shapes_around_a_pole_are_reported_and_kept() {
         assert!(log.contains("surround a pole"), "{log}");
     }
     close(d.number("cap.geojson | buffer 50km", "$area"), before, 1e-9);
+    // Natural Earth draws Antarctica down to 119 m from the pole, not to the pole itself.
+    d.put(
+        "near.geojson",
+        r#"{"type":"Polygon","coordinates":[[[-180,-89.998926],[180,-89.998926],[180,-70],[-180,-70],[-180,-89.998926]]]}"#,
+    );
+    let before = d.number("near.geojson", "$area");
+    for size in ["10m", "100m", "50km", "-10m", "-100m", "-50km"] {
+        let step = format!("near.geojson | buffer {size}");
+        let log = d.run(&format!("{step} | show")).unwrap();
+        assert!(log.contains("surround a pole"), "{size}: {log}");
+        close(d.number(&step, "$area"), before, 1e-9);
+    }
+}
+
+/// Area of a strip along an edge plus a full circle at its ends: no overlap, no bend.
+fn stadium(length_km: f64, d: f64) -> f64 {
+    2.0 * length_km * d + std::f64::consts::PI * d * d
+}
+
+#[test]
+fn far_territories_get_the_same_offset_as_the_mainland() {
+    let d = Dir::new();
+    let (near, far) = (square(0.0, 45.0, 1.0, "a"), square(150.0, -10.0, 1.0, "a"));
+    let parts = json!([
+        near["geometry"]["coordinates"],
+        far["geometry"]["coordinates"]
+    ]);
+    let both = json!({"type": "Feature", "properties": {},
+        "geometry": {"type": "MultiPolygon", "coordinates": parts}});
+    d.put("near.geojson", &collection(&[near]))
+        .put("far.geojson", &collection(&[far]))
+        .put("both.geojson", &collection(&[both]));
+    for step in ["buffer 10km", "buffer -10km"] {
+        let area = |f: &str| d.number(&format!("{f}.geojson | {step}"), "$area");
+        close(area("both"), area("near") + area("far"), 1e-6);
+    }
+}
+
+#[test]
+fn wide_shapes_keep_their_offset_to_the_edge() {
+    let d = Dir::new();
+    // The equator and a meridian are geodesics, so the strips have a known area.
+    d.put(
+        "lines.geojson",
+        r#"{"type":"LineString","coordinates":[[-70,0],[70,0]]}"#,
+    )
+    .put(
+        "wide.geojson",
+        &collection(&[square(-60.0, -60.0, 120.0, "a")]),
+    );
+    let equator = 140.0 * 111.319_491;
+    close(
+        d.number("lines.geojson | buffer 10km", "$area"),
+        stadium(equator, 10.0),
+        0.003,
+    );
+    let area = |p: &str| d.number(p, "$area");
+    let (inner, outer) = (
+        area("wide.geojson | buffer -10km"),
+        area("wide.geojson | buffer 10km"),
+    );
+    // Two meridians of 13,309 km and two 60th parallels of 6,695 km bound the shape.
+    let perimeter = 2.0 * (13_308.4 + 6_695.8);
+    close(outer - inner, 2.0 * perimeter * 10.0, 0.003);
+    // No gaps may open between the shape and the strip along its edge.
+    d.run("wide.geojson | buffer 20m | save thin.geojson")
+        .unwrap();
+    let thin = &d.json("thin.geojson")["features"][0]["geometry"];
+    assert_eq!(thin["type"], "Polygon");
+    assert_eq!(thin["coordinates"].as_array().unwrap().len(), 1);
+}
+
+#[test]
+fn a_country_split_at_the_antimeridian_is_offset_as_one() {
+    let d = Dir::new();
+    let (west, east) = (
+        square(150.0, 50.0, 30.0, "a"),
+        square(-180.0, 50.0, 30.0, "a"),
+    );
+    let parts = json!([
+        west["geometry"]["coordinates"],
+        east["geometry"]["coordinates"]
+    ]);
+    let split = json!({"type": "Feature", "properties": {},
+        "geometry": {"type": "MultiPolygon", "coordinates": parts}});
+    let mut whole = square(-30.0, 50.0, 30.0, "a");
+    whole["geometry"]["coordinates"] =
+        json!([[[-30, 50], [30, 50], [30, 80], [-30, 80], [-30, 50]]]);
+    d.put("split.geojson", &collection(&[split]))
+        .put("whole.geojson", &collection(&[whole]));
+    for step in ["buffer 10km", "buffer -10km"] {
+        let area = |f: &str| d.number(&format!("{f}.geojson | {step}"), "$area");
+        close(area("split"), area("whole"), 1e-6);
+    }
 }
 
 #[test]
@@ -170,6 +264,35 @@ fn clip_and_erase_split_a_layer_without_loss() {
         d.number("m.geojson | clip a.geojson", "$area"),
         1e-9,
     );
+}
+
+/// A border along a parallel is drawn in short steps; losing them moves the edge.
+#[test]
+fn cutting_a_shape_keeps_the_points_of_its_straight_edges() {
+    let d = Dir::new();
+    let mut ring: Vec<[f64; 2]> = (0..=20).map(|x| [f64::from(x), 49.0]).collect();
+    ring.extend((0..=20).rev().map(|x| [f64::from(x), 55.0]));
+    ring.push([0.0, 49.0]);
+    let shape = json!({"type": "Feature", "properties": {"name": "a"},
+        "geometry": {"type": "Polygon", "coordinates": [ring]}});
+    // The masks touch only the northern part, or nothing but the outside.
+    d.put("a.geojson", &collection(&[shape]))
+        .put(
+            "north.geojson",
+            &collection(&[square(-5.0, 52.0, 30.0, "b")]),
+        )
+        .put("all.geojson", &collection(&[square(-5.0, 40.0, 30.0, "b")]))
+        .put("away.geojson", &collection(&[square(19.0, 54.0, 5.0, "b")]));
+    let area = |p: &str| d.number(p, "$area");
+    let whole = area("a.geojson");
+    close(area("a.geojson | clip all.geojson"), whole, 1e-6);
+    close(area("a.geojson | dissolve"), whole, 1e-6);
+    let corner = area("a.geojson | clip away.geojson");
+    close(area("a.geojson | erase away.geojson") + corner, whole, 2e-4);
+    d.run("a.geojson | erase north.geojson | save s.geojson")
+        .unwrap();
+    let south = &d.json("s.geojson")["features"][0]["geometry"]["coordinates"][0];
+    assert_eq!(south.as_array().unwrap().len(), 24, "{south}");
 }
 
 #[test]
@@ -246,6 +369,56 @@ fn shapefiles_use_their_prj_and_column_order() {
     close(d.number("p.shp", "$lat"), 40.0, 1e-6);
     let log = d.run("p.shp | show").unwrap();
     assert!(log.contains("NAME\tPOP\nOsh\t322000"), "{log}");
+}
+
+#[test]
+fn shapefile_rings_are_sorted_out_by_nesting() {
+    use shapefile::{Point, PolygonRing};
+    let d = Dir::new();
+    let ring = |x: f64, y: f64, side: f64| {
+        [
+            (0.0, 0.0),
+            (0.0, side),
+            (side, side),
+            (side, 0.0),
+            (0.0, 0.0),
+        ]
+        .map(|(a, b)| Point::new(x + a, y + b))
+        .to_vec()
+    };
+    // A hole listed first, its outline, an island in the hole, and a separate outline.
+    let shape = shapefile::Polygon::with_rings(vec![
+        PolygonRing::Inner(ring(2.0, 2.0, 6.0)),
+        PolygonRing::Outer(ring(0.0, 0.0, 10.0)),
+        PolygonRing::Outer(ring(4.0, 4.0, 2.0)),
+        PolygonRing::Outer(ring(20.0, 0.0, 1.0)),
+    ]);
+    // QGIS writes a lone outline in the "hole" direction for some countries.
+    let reversed = shapefile::Polygon::new(PolygonRing::Inner(ring(40.0, 0.0, 1.0)));
+    let table = dbase::TableWriterBuilder::new().add_numeric_field(
+        dbase::FieldName::try_from("ID").unwrap(),
+        4,
+        0,
+    );
+    {
+        let mut w = shapefile::Writer::from_path(d.0.join("r.shp"), table).unwrap();
+        for (i, s) in [shape, reversed].iter().enumerate() {
+            let mut r = dbase::Record::default();
+            r.insert("ID".into(), dbase::FieldValue::Numeric(Some(i as f64)));
+            w.write_shape_and_record(s, &r).unwrap();
+        }
+    }
+    d.run("r.shp | save r.geojson").unwrap();
+    let out = d.json("r.geojson");
+    let parts = out["features"][0]["geometry"]["coordinates"]
+        .as_array()
+        .unwrap();
+    let holes: Vec<usize> = parts
+        .iter()
+        .map(|p| p.as_array().unwrap().len() - 1)
+        .collect();
+    assert_eq!(holes, [1, 0, 0]);
+    assert_eq!(out["features"][1]["geometry"]["type"], "Polygon");
 }
 
 #[test]

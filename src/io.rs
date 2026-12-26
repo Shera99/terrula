@@ -4,13 +4,17 @@ use std::fmt::Write as _;
 use std::path::Path;
 
 use dbase::FieldValue;
-use geo::{CoordsIter, Geometry, MapCoords, Point};
+use geo::coordinate_position::{CoordPos, CoordinatePosition};
+use geo::{
+    Area, BoundingRect, Contains, Coord, CoordsIter, Geometry, MapCoords, MultiPolygon, Point,
+    Polygon, Rect,
+};
 use geojson::GeoJson;
 use proj4rs::Proj;
 use serde_json::Value;
 
 use crate::expr::num;
-use crate::model::{Feature, Layer, Props, Res, anchor, normalize};
+use crate::model::{Feature, Layer, Props, Res, anchor, from_polygons, normalize};
 
 /// Larger inputs would not fit the in-memory model comfortably.
 const MAX_BYTES: u64 = 512 * 1024 * 1024;
@@ -244,6 +248,9 @@ fn read_shapefile(path: &Path) -> Res<(Layer, Option<String>)> {
         let (shape, record) = item.map_err(err)?;
         let geom = match shape {
             shapefile::Shape::NullShape => None,
+            shapefile::Shape::Polygon(p) => from_polygons(nest_rings(p.rings())),
+            shapefile::Shape::PolygonM(p) => from_polygons(nest_rings(p.rings())),
+            shapefile::Shape::PolygonZ(p) => from_polygons(nest_rings(p.rings())),
             s => Some(Geometry::<f64>::try_from(s).map_err(err)?),
         };
         let props = columns
@@ -260,6 +267,54 @@ fn read_shapefile(path: &Path) -> Res<(Layer, Option<String>)> {
             Err(_) => None,
         };
     Ok((Layer { features }, crs))
+}
+
+/// Tells outlines from holes by nesting. The format encodes this in the ring direction, but
+/// files with reversed or unordered rings are common, and QGIS both writes and reads them.
+fn nest_rings<P: Copy>(rings: &[shapefile::PolygonRing<P>]) -> MultiPolygon<f64>
+where
+    Coord<f64>: From<P>,
+{
+    let mut shapes: Vec<(f64, Rect<f64>, Polygon<f64>)> = rings
+        .iter()
+        .filter_map(|r| {
+            let ring = r.points().iter().map(|p| Coord::from(*p)).collect();
+            let shape = Polygon::new(ring, vec![]);
+            Some((shape.unsigned_area(), shape.bounding_rect()?, shape))
+        })
+        .filter(|s| s.0 > 0.0)
+        .collect();
+    // Largest first, so that a ring always comes after the rings around it.
+    shapes.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let contains = |outer: usize, inner: usize| {
+        shapes[outer].1.contains(&shapes[inner].1)
+            // Rings may touch, so the first point off the outline decides.
+            && shapes[inner].2.exterior().coords().find_map(|c| {
+                match shapes[outer].2.coordinate_position(c) {
+                    CoordPos::Inside => Some(true),
+                    CoordPos::Outside => Some(false),
+                    CoordPos::OnBoundary => None,
+                }
+            }) == Some(true)
+    };
+    let mut out: Vec<Polygon<f64>> = Vec::new();
+    // For each ring: the polygon it opened, or none if it is a hole.
+    let mut opened: Vec<Option<usize>> = Vec::with_capacity(shapes.len());
+    for (i, (_, _, shape)) in shapes.iter().enumerate() {
+        // The nearest ring around this one is the last, hence smallest, that contains it.
+        let parent = (0..i)
+            .rev()
+            .find(|&j| contains(j, i))
+            .and_then(|j| opened[j]);
+        if let Some(p) = parent {
+            out[p].interiors_push(shape.exterior().clone());
+            opened.push(None);
+        } else {
+            opened.push(Some(out.len()));
+            out.push(shape.clone());
+        }
+    }
+    MultiPolygon::new(out)
 }
 
 fn dbf_value(v: &FieldValue) -> Value {
