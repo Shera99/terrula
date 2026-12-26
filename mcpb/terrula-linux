@@ -1,0 +1,3 @@
+#!/bin/sh
+# Starts the build for this processor: x86_64 or aarch64.
+exec "${0%/*}/terrula-linux-$(uname -m)" "$@"

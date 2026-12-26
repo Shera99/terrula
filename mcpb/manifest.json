@@ -1,0 +1,54 @@
+{
+  "manifest_version": "0.3",
+  "name": "terrula",
+  "display_name": "Terrula",
+  "version": "0.1.0",
+  "description": "Buffers, clipping, spatial joins, areas and map images from GeoJSON, CSV and Shapefile.",
+  "long_description": "A small GIS engine that runs on your computer. It summarises map files without reading them into the conversation, and runs one-line pipelines: filter, buffer, clip, erase, dissolve, join, measure, save and draw. Areas and distances are measured on the ellipsoid.\n\nIt only sees the folder you choose, never overwrites an input file and uses no network. There are no rasters, and shapes around a pole are not buffered.",
+  "author": {
+    "name": "Shera99",
+    "url": "https://github.com/Shera99"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Shera99/terrula"
+  },
+  "homepage": "https://github.com/Shera99/terrula",
+  "documentation": "https://github.com/Shera99/terrula#readme",
+  "support": "https://github.com/Shera99/terrula/issues",
+  "license": "MIT",
+  "keywords": ["gis", "maps", "geojson", "shapefile", "geospatial"],
+  "server": {
+    "type": "binary",
+    "entry_point": "server/terrula",
+    "mcp_config": {
+      "command": "${__dirname}/server/terrula",
+      "args": ["mcp", "${user_config.folder}"],
+      "platform_overrides": {
+        "win32": { "command": "${__dirname}/server/terrula.exe" },
+        "linux": { "command": "${__dirname}/server/terrula-linux" }
+      }
+    }
+  },
+  "tools": [
+    {
+      "name": "gis_info",
+      "description": "Summarise a map file: features, extent, fields and value ranges"
+    },
+    {
+      "name": "gis_run",
+      "description": "Run a map pipeline, for example: cities.geojson | near rivers.geojson 25km | show"
+    }
+  ],
+  "user_config": {
+    "folder": {
+      "type": "directory",
+      "title": "Maps folder",
+      "description": "Terrula reads and saves files only inside this folder",
+      "required": true
+    }
+  },
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"]
+  }
+}

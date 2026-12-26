@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.Shera99/terrula",
+  "title": "Terrula",
+  "description": "Buffers, clipping, spatial joins, areas and map images from GeoJSON, CSV and Shapefile.",
+  "version": "0.1.0",
+  "repository": {
+    "url": "https://github.com/Shera99/terrula",
+    "source": "github"
+  },
+  "websiteUrl": "https://github.com/Shera99/terrula",
+  "packages": [
+    {
+      "registryType": "mcpb",
+      "identifier": "https://github.com/Shera99/terrula/releases/download/v0.1.0/terrula-0.1.0.mcpb",
+      "version": "0.1.0",
+      "fileSha256": "7b503e49e8f12a2a53bb5b7aa36fea3cafcc9c739dd910ca0d49851e523b0345",
+      "transport": {
+        "type": "stdio"
+      }
+    }
+  ]
+}
